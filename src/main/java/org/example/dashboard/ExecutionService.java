@@ -24,15 +24,16 @@ public final class ExecutionService implements AutoCloseable {
             String timestamp,
             String failureDetails) {}
 
-    static final int DEFAULT_LIST_LIMIT = 20;
-    static final int MAX_LIST_LIMIT = 100;
-    static final String LIMIT_ERROR = "limit must be a whole number from 1 to 100.";
+    public static final int DEFAULT_LIST_LIMIT = 20;
+    public static final int MAX_LIST_LIMIT = 100;
+    public static final String LIMIT_ERROR = "limit must be a whole number from 1 to 100.";
 
     private static final String FAILURE_DETAILS =
             "Simulated UI assertion failed. Review the test steps and expected result.";
 
     private final Duration runDuration;
     private final Clock clock;
+    // US-107 FR: creation order used only to break ties between identical start instants; never serialized.
     private final AtomicLong creationSequence = new AtomicLong();
     private final ConcurrentMap<String, Run> runs = new ConcurrentHashMap<>();
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(task -> {
@@ -65,7 +66,7 @@ public final class ExecutionService implements AutoCloseable {
         }
 
         String id = UUID.randomUUID().toString();
-        Run run = new Run(id, cleanCaseId, cleanTitle, outcome, clock.instant(), System.nanoTime(),
+        Run run = new Run(id, cleanCaseId, cleanTitle, outcome, Instant.now(clock), System.nanoTime(),
                 creationSequence.incrementAndGet());
         runs.put(id, run);
         scheduler.schedule(() -> run.completedAtNanos = System.nanoTime(),
@@ -83,12 +84,17 @@ public final class ExecutionService implements AutoCloseable {
             throw new IllegalArgumentException(LIMIT_ERROR);
         }
         List<Run> snapshot = new ArrayList<>(runs.values());
-        snapshot.sort(Comparator.comparing((Run run) -> run.startedAt)
+        // Newest first by start instant (not the timestamp string); ties: later creation first.
+        Comparator<Run> newestFirst = Comparator.<Run, Instant>comparing(run -> run.startedAt)
                 .thenComparingLong(run -> run.sequence)
-                .reversed());
-        List<RunResult> results = new ArrayList<>(Math.min(limit, snapshot.size()));
-        for (int index = 0; index < snapshot.size() && index < limit; index++) {
-            results.add(snapshot.get(index).toResult());
+                .reversed();
+        snapshot.sort(newestFirst);
+        List<RunResult> results = new ArrayList<>();
+        for (Run run : snapshot) {
+            if (results.size() >= limit) {
+                break;
+            }
+            results.add(run.toResult());
         }
         return results;
     }
