@@ -8,11 +8,15 @@ import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
 
 public final class DashboardServer implements AutoCloseable {
     private static final int MAX_REQUEST_BYTES = 4096;
+    static final int DEFAULT_LIST_LIMIT = ExecutionService.DEFAULT_LIST_LIMIT;
+    static final int MAX_LIST_LIMIT = ExecutionService.MAX_LIST_LIMIT;
+    static final String LIMIT_ERROR = ExecutionService.LIMIT_ERROR;
     private static final Map<String, String> STATIC_FILES = Map.of(
             "/", "/static/index.html",
             "/index.html", "/static/index.html",
@@ -69,7 +73,7 @@ public final class DashboardServer implements AutoCloseable {
             }
 
             if (path.equals("/api/runs")) {
-                handleStartRun(exchange);
+                handleRuns(exchange);
                 return;
             }
 
@@ -89,6 +93,94 @@ public final class DashboardServer implements AutoCloseable {
         } finally {
             exchange.close();
         }
+    }
+
+    private void handleRuns(HttpExchange exchange) throws IOException {
+        String method = exchange.getRequestMethod();
+        if ("GET".equals(method)) {
+            handleListRuns(exchange);
+        } else if ("POST".equals(method)) {
+            handleStartRun(exchange);
+        } else if ("HEAD".equals(method)) {
+            exchange.getResponseHeaders().set("Allow", "GET, POST");
+            exchange.getResponseHeaders().set("Cache-Control", "no-store");
+            exchange.sendResponseHeaders(405, -1);
+        } else {
+            sendMethodNotAllowed(exchange, "GET, POST");
+        }
+    }
+
+    private void handleListRuns(HttpExchange exchange) throws IOException {
+        List<ExecutionService.RunResult> runs;
+        try {
+            int limit = parseLimit(exchange.getRequestURI().getRawQuery());
+            runs = executionService.listRecent(limit);
+        } catch (IllegalArgumentException error) {
+            sendJson(exchange, 400, jsonError(LIMIT_ERROR));
+            return;
+        }
+        sendJson(exchange, 200, jsonRunList(runs));
+    }
+
+    static int parseLimit(String rawQuery) {
+        if (rawQuery == null || rawQuery.isEmpty()) {
+            return DEFAULT_LIST_LIMIT;
+        }
+        boolean seen = false;
+        int limit = DEFAULT_LIST_LIMIT;
+        for (String part : rawQuery.split("&", -1)) {
+            if (part.isEmpty()) {
+                continue;
+            }
+            int equals = part.indexOf('=');
+            String rawKey = equals < 0 ? part : part.substring(0, equals);
+            String key;
+            try {
+                key = URLDecoder.decode(rawKey, StandardCharsets.UTF_8);
+            } catch (RuntimeException error) {
+                continue;
+            }
+            if (!"limit".equals(key)) {
+                continue;
+            }
+            if (seen || equals < 0) {
+                throw new IllegalArgumentException(LIMIT_ERROR);
+            }
+            seen = true;
+            String value;
+            try {
+                value = URLDecoder.decode(part.substring(equals + 1), StandardCharsets.UTF_8);
+            } catch (RuntimeException error) {
+                throw new IllegalArgumentException(LIMIT_ERROR);
+            }
+            limit = parseLimitValue(value);
+        }
+        return limit;
+    }
+
+    private static int parseLimitValue(String value) {
+        if (value.isEmpty()) {
+            throw new IllegalArgumentException(LIMIT_ERROR);
+        }
+        for (int index = 0; index < value.length(); index++) {
+            char character = value.charAt(index);
+            if (character < '0' || character > '9') {
+                throw new IllegalArgumentException(LIMIT_ERROR);
+            }
+        }
+        int start = 0;
+        while (start < value.length() && value.charAt(start) == '0') {
+            start++;
+        }
+        String significant = value.substring(start);
+        if (significant.isEmpty() || significant.length() > 3) {
+            throw new IllegalArgumentException(LIMIT_ERROR);
+        }
+        int parsed = Integer.parseInt(significant);
+        if (parsed < 1 || parsed > MAX_LIST_LIMIT) {
+            throw new IllegalArgumentException(LIMIT_ERROR);
+        }
+        return parsed;
     }
 
     private void handleStartRun(HttpExchange exchange) throws IOException {
@@ -178,6 +270,17 @@ public final class DashboardServer implements AutoCloseable {
                 + ",\"durationMs\":" + result.durationMs()
                 + ",\"timestamp\":" + quote(result.timestamp())
                 + ",\"failureDetails\":" + quote(result.failureDetails()) + "}";
+    }
+
+    private static String jsonRunList(List<ExecutionService.RunResult> runs) {
+        StringBuilder json = new StringBuilder("{\"runs\":[");
+        for (int index = 0; index < runs.size(); index++) {
+            if (index > 0) {
+                json.append(',');
+            }
+            json.append(jsonRun(runs.get(index)));
+        }
+        return json.append("]}").toString();
     }
 
     private static String jsonError(String message) {
