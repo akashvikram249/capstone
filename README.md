@@ -43,6 +43,62 @@ mvn test
 
 The tests cover execution state transitions, server endpoints, validation errors, missing runs, and static page delivery. GitHub Actions runs `mvn verify` for pushes to `main` and pull requests.
 
+## API: list recent runs
+
+`GET /api/runs` lists the most recently started test runs, newest first. "Newest" means most recently started on the server.
+
+- Default: the 20 newest runs. Use the optional `limit` query parameter for a different count. `limit` must be a whole number from 1 to 100 written with plain digits.
+- Each item has the same fields as `GET /api/runs/{id}`: `id`, `caseId`, `title`, `status`, `durationMs`, `timestamp` and `failureDetails`.
+- With no runs, the response is `{"runs":[]}`.
+- An invalid `limit` (for example `0`, `101`, `abc`, `2.5`, an empty value or a repeated `limit`) returns 400 with `{"error":"limit must be a whole number from 1 to 100."}`.
+- `POST /api/runs` is unchanged. Other methods on `/api/runs`, such as PUT or DELETE, return 405 with the header `Allow: GET, POST`.
+- Runs that are still In Progress are included, and their `durationMs` changes between calls.
+- Runs are kept in memory only and are lost when the server restarts.
+- The endpoint is unauthenticated, like the rest of the API. Anyone who can reach the port can list run IDs, case IDs and titles.
+
+```sh
+curl "http://localhost:8080/api/runs?limit=2"
+```
+
+Example response (formatted for reading; the server returns it on one line):
+
+```json
+{
+  "runs": [
+    {
+      "id": "6f1c2a9e-3b7d-4e8a-9a51-0c2d4b7e8f10",
+      "caseId": "TC-2",
+      "title": "Checkout",
+      "status": "Failed",
+      "durationMs": 1400,
+      "timestamp": "2025-01-15T10:15:30.123456Z",
+      "failureDetails": "Simulated UI assertion failed. Review the test steps and expected result."
+    },
+    {
+      "id": "b3d9e5a1-72c4-4f0b-8e36-5a1d9c0f2b44",
+      "caseId": "TC-1",
+      "title": "Sign in",
+      "status": "Passed",
+      "durationMs": 1401,
+      "timestamp": "2025-01-15T10:15:20.987654Z",
+      "failureDetails": ""
+    }
+  ]
+}
+```
+
+Invalid limit:
+
+```sh
+curl -i "http://localhost:8080/api/runs?limit=0"
+```
+
+```json
+{"error":"limit must be a whole number from 1 to 100."}
+```
+
+(The curl command above returns HTTP status 400.)
+
 ## Project guide
 
 - [requirements.md](requirements.md) — user story and acceptance criteria
