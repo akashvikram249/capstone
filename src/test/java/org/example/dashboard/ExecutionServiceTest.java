@@ -246,4 +246,111 @@ class ExecutionServiceTest {
             assertEquals(2, service.listRecent(10).size());
         }
     }
+
+    @Test
+    void listRecentOrdersNewestFirstByStartInstantNotCreationOrder() {
+        PresetClock clock = new PresetClock(BASE.plusSeconds(1), BASE.plusSeconds(2), BASE);
+        try (ExecutionService service = new ExecutionService(Duration.ofMinutes(5), clock)) {
+            service.start("TC-1", "One", "pass");
+            service.start("TC-2", "Two", "pass");
+            service.start("TC-3", "Three", "pass");
+
+            assertEquals(List.of("TC-2", "TC-1", "TC-3"), caseIds(service.listRecent(10)));
+        }
+    }
+
+    @Test
+    void listRecentComparesInstantsNotTimestampStrings() {
+        PresetClock clock = new PresetClock(BASE, BASE.plusMillis(500));
+        try (ExecutionService service = new ExecutionService(Duration.ofMinutes(5), clock)) {
+            service.start("TC-1", "Earlier", "pass");
+            service.start("TC-2", "Later by half a second", "pass");
+
+            List<ExecutionService.RunResult> runs = service.listRecent(10);
+
+            assertEquals(List.of("TC-2", "TC-1"), caseIds(runs));
+            assertEquals("2024-01-01T00:00:00.500Z", runs.get(0).timestamp());
+            assertEquals("2024-01-01T00:00:00Z", runs.get(1).timestamp());
+            // As strings the later run sorts first alphabetically-lowest, which is the trap this test guards.
+            assertTrue(runs.get(0).timestamp().compareTo(runs.get(1).timestamp()) < 0);
+        }
+    }
+
+    @Test
+    void listRecentTruncatesToLimit() {
+        try (ExecutionService service = new ExecutionService(Duration.ofMinutes(5), Clock.fixed(BASE, ZoneOffset.UTC))) {
+            for (int number = 1; number <= 5; number++) {
+                service.start("TC-" + number, "Run " + number, "pass");
+            }
+
+            assertEquals(List.of("TC-5", "TC-4", "TC-3"), caseIds(service.listRecent(3)));
+        }
+    }
+
+    @Test
+    void listRecentAcceptsBoundaryLimitsOneAndOneHundred() {
+        try (ExecutionService service = new ExecutionService(Duration.ofMinutes(5), Clock.fixed(BASE, ZoneOffset.UTC))) {
+            service.start("TC-1", "One", "pass");
+            service.start("TC-2", "Two", "pass");
+
+            assertEquals(1, service.listRecent(1).size());
+            assertEquals(2, service.listRecent(ExecutionService.MAX_LIST_LIMIT).size());
+        }
+    }
+
+    @Test
+    void listRecentReturnsEmptyListWhenNoRunsExist() {
+        try (ExecutionService service = new ExecutionService(Duration.ZERO)) {
+            assertTrue(service.listRecent(ExecutionService.DEFAULT_LIST_LIMIT).isEmpty());
+        }
+    }
+
+    @Test
+    void listRecentDefaultLimitConstantReturnsTwentyNewestOfTwentyFive() {
+        assertEquals(20, ExecutionService.DEFAULT_LIST_LIMIT);
+        assertEquals(100, ExecutionService.MAX_LIST_LIMIT);
+        try (ExecutionService service = new ExecutionService(Duration.ofMinutes(5), Clock.fixed(BASE, ZoneOffset.UTC))) {
+            for (int number = 1; number <= 25; number++) {
+                service.start("TC-" + number, "Run " + number, "pass");
+            }
+
+            List<ExecutionService.RunResult> runs = service.listRecent(ExecutionService.DEFAULT_LIST_LIMIT);
+
+            assertEquals(20, runs.size());
+            assertEquals("TC-25", runs.get(0).caseId());
+            assertEquals("TC-6", runs.get(19).caseId());
+        }
+    }
+
+    @Test
+    void listRecentItemsExposeExistingRecordComponentsOnly() {
+        try (ExecutionService service = new ExecutionService(Duration.ofMinutes(5), Clock.fixed(BASE, ZoneOffset.UTC))) {
+            ExecutionService.RunResult started = service.start("TC-1", "One", "fail");
+
+            ExecutionService.RunResult listed = service.listRecent(1).get(0);
+
+            assertEquals(started.id(), listed.id());
+            assertEquals("TC-1", listed.caseId());
+            assertEquals("One", listed.title());
+            assertEquals("In Progress", listed.status());
+            assertTrue(listed.durationMs() >= 0);
+            assertEquals("2024-01-01T00:00:00Z", listed.timestamp());
+            assertEquals("", listed.failureDetails());
+            assertEquals(7, ExecutionService.RunResult.class.getRecordComponents().length);
+        }
+    }
+
+    @Test
+    void listRecentSnapshotIsNotChangedByLaterRuns() {
+        try (ExecutionService service = new ExecutionService(Duration.ofMinutes(5), Clock.fixed(BASE, ZoneOffset.UTC))) {
+            service.start("TC-1", "One", "pass");
+            List<ExecutionService.RunResult> before = service.listRecent(10);
+
+            service.start("TC-2", "Two", "pass");
+
+            assertEquals(1, before.size());
+            assertEquals("TC-1", before.get(0).caseId());
+            assertEquals(2, service.listRecent(10).size());
+        }
+    }
 }
