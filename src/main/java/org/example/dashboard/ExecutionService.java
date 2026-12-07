@@ -2,8 +2,11 @@ package org.example.dashboard;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -24,6 +27,8 @@ public final class ExecutionService implements AutoCloseable {
 
     private final Duration runDuration;
     private final ConcurrentMap<String, Run> runs = new ConcurrentHashMap<>();
+    // Most recently started run is at the head. Insertion order, not the timestamp or UUID, defines "newest".
+    private final ConcurrentLinkedDeque<Run> newestFirst = new ConcurrentLinkedDeque<>();
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "demo-test-runner");
         thread.setDaemon(true);
@@ -51,6 +56,7 @@ public final class ExecutionService implements AutoCloseable {
         String id = UUID.randomUUID().toString();
         Run run = new Run(id, cleanCaseId, cleanTitle, outcome, Instant.now(), System.nanoTime());
         runs.put(id, run);
+        newestFirst.addFirst(run);
         scheduler.schedule(() -> run.completedAtNanos = System.nanoTime(),
                 runDuration.toMillis(), TimeUnit.MILLISECONDS);
         return run.toResult();
@@ -59,6 +65,24 @@ public final class ExecutionService implements AutoCloseable {
     public RunResult find(String id) {
         Run run = runs.get(id);
         return run == null ? null : run.toResult();
+    }
+
+    /**
+     * Returns up to {@code limit} runs, most recently started first.
+     * The result is empty when no run has been started.
+     */
+    public List<RunResult> list(int limit) {
+        if (limit < 1) {
+            throw new IllegalArgumentException("Limit must be at least 1.");
+        }
+        List<RunResult> results = new ArrayList<>(Math.min(limit, 100));
+        for (Run run : newestFirst) {
+            if (results.size() >= limit) {
+                break;
+            }
+            results.add(run.toResult());
+        }
+        return List.copyOf(results);
     }
 
     private static String requireText(String value, String label, int maxLength) {

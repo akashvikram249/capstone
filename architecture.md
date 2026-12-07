@@ -166,6 +166,7 @@ The serializer is deterministic for a given ordered report projection. Verify it
 
 - `GET /api/health` — returns server status.
 - `POST /api/runs` — form-encoded case ID, title, and requested demo outcome; creates a run and returns its ID.
+- `GET /api/runs` — lists the most recently started runs, newest first (default 20, optional `limit` 1 to 100); an invalid `limit` returns 400, and methods other than GET and POST return 405 with `Allow: GET, POST`.
 - `GET /api/runs/{id}` — returns In Progress or the final Passed/Failed status, duration, timestamp, and failure message.
 
 ## Security and operational boundaries
