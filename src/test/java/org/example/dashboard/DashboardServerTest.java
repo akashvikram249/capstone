@@ -169,6 +169,9 @@ class DashboardServerTest {
 
             assertEquals(200, response.statusCode());
             assertEquals("{\"runs\":[]}", response.body());
+            assertEquals("application/json; charset=utf-8",
+                    response.headers().firstValue("Content-Type").orElse(""));
+            assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(""));
         }
     }
 
@@ -279,6 +282,7 @@ class DashboardServerTest {
 
             assertEquals(202, started.statusCode());
             assertEquals(202, withQuery.statusCode());
+            assertTrue(withQuery.body().contains("\"status\":\"In Progress\""));
             assertEquals(400, invalid.statusCode());
             assertTrue(invalid.body().contains("\"error\""));
             assertEquals(200, get(server, "/api/health").statusCode());
