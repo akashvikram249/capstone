@@ -1,13 +1,18 @@
 package org.example.dashboard;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class ExecutionService implements AutoCloseable {
     public record RunResult(
@@ -19,10 +24,16 @@ public final class ExecutionService implements AutoCloseable {
             String timestamp,
             String failureDetails) {}
 
+    static final int DEFAULT_LIST_LIMIT = 20;
+    static final int MAX_LIST_LIMIT = 100;
+    static final String LIMIT_ERROR = "limit must be a whole number from 1 to 100.";
+
     private static final String FAILURE_DETAILS =
             "Simulated UI assertion failed. Review the test steps and expected result.";
 
     private final Duration runDuration;
+    private final Clock clock;
+    private final AtomicLong creationSequence = new AtomicLong();
     private final ConcurrentMap<String, Run> runs = new ConcurrentHashMap<>();
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(task -> {
         Thread thread = new Thread(task, "demo-test-runner");
@@ -35,10 +46,15 @@ public final class ExecutionService implements AutoCloseable {
     }
 
     ExecutionService(Duration runDuration) {
+        this(runDuration, Clock.systemUTC());
+    }
+
+    ExecutionService(Duration runDuration, Clock clock) {
         if (runDuration.isNegative()) {
             throw new IllegalArgumentException("Run duration cannot be negative.");
         }
         this.runDuration = runDuration;
+        this.clock = clock;
     }
 
     public RunResult start(String caseId, String title, String outcome) {
@@ -49,7 +65,8 @@ public final class ExecutionService implements AutoCloseable {
         }
 
         String id = UUID.randomUUID().toString();
-        Run run = new Run(id, cleanCaseId, cleanTitle, outcome, Instant.now(), System.nanoTime());
+        Run run = new Run(id, cleanCaseId, cleanTitle, outcome, clock.instant(), System.nanoTime(),
+                creationSequence.incrementAndGet());
         runs.put(id, run);
         scheduler.schedule(() -> run.completedAtNanos = System.nanoTime(),
                 runDuration.toMillis(), TimeUnit.MILLISECONDS);
@@ -59,6 +76,21 @@ public final class ExecutionService implements AutoCloseable {
     public RunResult find(String id) {
         Run run = runs.get(id);
         return run == null ? null : run.toResult();
+    }
+
+    public List<RunResult> listRecent(int limit) {
+        if (limit < 1 || limit > MAX_LIST_LIMIT) {
+            throw new IllegalArgumentException(LIMIT_ERROR);
+        }
+        List<Run> snapshot = new ArrayList<>(runs.values());
+        snapshot.sort(Comparator.comparing((Run run) -> run.startedAt)
+                .thenComparingLong(run -> run.sequence)
+                .reversed());
+        List<RunResult> results = new ArrayList<>(Math.min(limit, snapshot.size()));
+        for (int index = 0; index < snapshot.size() && index < limit; index++) {
+            results.add(snapshot.get(index).toResult());
+        }
+        return results;
     }
 
     private static String requireText(String value, String label, int maxLength) {
@@ -84,15 +116,18 @@ public final class ExecutionService implements AutoCloseable {
         private final String outcome;
         private final Instant startedAt;
         private final long startedAtNanos;
+        private final long sequence;
         private volatile long completedAtNanos;
 
-        private Run(String id, String caseId, String title, String outcome, Instant startedAt, long startedAtNanos) {
+        private Run(String id, String caseId, String title, String outcome, Instant startedAt, long startedAtNanos,
+                long sequence) {
             this.id = id;
             this.caseId = caseId;
             this.title = title;
             this.outcome = outcome;
             this.startedAt = startedAt;
             this.startedAtNanos = startedAtNanos;
+            this.sequence = sequence;
         }
 
         private RunResult toResult() {
