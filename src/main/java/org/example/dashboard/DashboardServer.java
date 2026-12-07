@@ -91,11 +91,62 @@ public final class DashboardServer implements AutoCloseable {
         }
     }
 
-    private void handleStartRun(HttpExchange exchange) throws IOException {
-        if (!methodIs(exchange, "POST")) {
-            sendMethodNotAllowed(exchange, "POST");
-            return;
+    private void handleRuns(HttpExchange exchange) throws IOException {
+        String method = exchange.getRequestMethod();
+        if ("GET".equals(method)) {
+            handleListRuns(exchange);
+        } else if ("POST".equals(method)) {
+            handleStartRun(exchange);
+        } else {
+            sendMethodNotAllowed(exchange, "GET, POST", "Use the GET or POST method for this endpoint.");
         }
+    }
+
+    private void handleListRuns(HttpExchange exchange) throws IOException {
+        int limit = parseLimit(exchange.getRequestURI().getRawQuery());
+        sendJson(exchange, 200, jsonRunList(executionService.list(limit)));
+    }
+
+    // Reads "limit" from the raw (undecoded) query string. Only plain ASCII digits are accepted.
+    // Any invalid, empty, repeated or out-of-range value throws IllegalArgumentException with a fixed message,
+    // which handle() turns into a 400 response. Other query parameters are ignored.
+    private static int parseLimit(String rawQuery) {
+        if (rawQuery == null) {
+            return DEFAULT_RUN_LIMIT;
+        }
+        boolean seen = false;
+        String value = "";
+        for (String part : rawQuery.split("&")) {
+            String[] pair = part.split("=", 2);
+            if (!"limit".equals(pair[0])) {
+                continue;
+            }
+            if (seen) {
+                throw new IllegalArgumentException(LIMIT_ERROR);
+            }
+            seen = true;
+            value = pair.length == 2 ? pair[1] : "";
+        }
+        if (!seen) {
+            return DEFAULT_RUN_LIMIT;
+        }
+        if (value.isEmpty() || value.length() > MAX_LIMIT_DIGITS) {
+            throw new IllegalArgumentException(LIMIT_ERROR);
+        }
+        for (int index = 0; index < value.length(); index++) {
+            char character = value.charAt(index);
+            if (character < '0' || character > '9') {
+                throw new IllegalArgumentException(LIMIT_ERROR);
+            }
+        }
+        int parsed = Integer.parseInt(value);
+        if (parsed < 1 || parsed > MAX_RUN_LIMIT) {
+            throw new IllegalArgumentException(LIMIT_ERROR);
+        }
+        return parsed;
+    }
+
+    private void handleStartRun(HttpExchange exchange) throws IOException {
         byte[] requestBody = exchange.getRequestBody().readNBytes(MAX_REQUEST_BYTES + 1);
         if (requestBody.length > MAX_REQUEST_BYTES) {
             sendJson(exchange, 413, jsonError("Request body must be 4096 bytes or fewer."));
