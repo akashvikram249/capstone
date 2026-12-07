@@ -37,57 +37,37 @@ Open [http://localhost:8080](http://localhost:8080), enter any display name, and
 
 ## API
 
-### GET /api/runs (US-107)
+### GET /api/runs
 
-Lists the most recent test runs so you can see what has run without knowing each run ID.
+Lists the most recent test runs, newest first. Each item has the same fields as `GET /api/runs/{id}`: `id`, `caseId`, `title`, `status`, `durationMs`, `timestamp`, and `failureDetails`.
 
-- Returns `200` with `{"runs":[...]}`, newest first by run start instant. Runs that started at the same instant are ordered by reverse creation order.
-- With no runs yet, the response is `{"runs":[]}`.
-- Returns at most 20 runs by default. The optional `limit` query parameter accepts a whole number from 1 to 100, for example `GET /api/runs?limit=5`.
-- `limit` must be digits only (leading zeros such as `05` are accepted). It may appear only once. Any other value (`0`, `101`, `abc`, `2.5`, `-1`, empty, repeated) returns `400` with exactly:
+- Without `limit`, at most 20 runs are returned (default 20).
+- The optional `limit` query parameter accepts a whole number from 1 to 100 (maximum 100). Leading zeros are accepted (`limit=05` is 5) and percent-encoded digits are decoded once (`limit=%35` is 5). Signs, spaces, decimals, non-ASCII digits, an empty value, and repeated `limit` parameters are rejected. Other query parameters are ignored.
+- With no runs yet, the response is `200` with `{"runs":[]}`.
+- Responses use `Content-Type: application/json; charset=utf-8` and `Cache-Control: no-store`.
 
-  ```json
-  {"error":"limit must be a whole number from 1 to 100."}
-  ```
+Example:
 
-- Other query parameters (for example `status`) are ignored.
-- Methods other than GET and POST on `/api/runs` return `405` with the header `Allow: GET, POST`. `POST /api/runs` still starts a run exactly as before. `GET /api/runs/{id}` still looks up one run.
-- Each item has the same fields as `GET /api/runs/{id}`.
-
-Example response:
-
-```json
-{
-  "runs": [
-    {
-      "id": "3f0c2a5e-6d1b-4c7e-9a52-0b7f1d2e8c41",
-      "caseId": "TC-2",
-      "title": "Checkout",
-      "status": "Failed",
-      "durationMs": 1400,
-      "timestamp": "2024-01-01T00:00:00.500Z",
-      "failureDetails": "Simulated UI assertion failed. Review the test steps and expected result."
-    },
-    {
-      "id": "a7d94b10-2c3e-4f58-8e61-5d9c0f3b7a26",
-      "caseId": "TC-1",
-      "title": "Sign in",
-      "status": "Passed",
-      "durationMs": 1400,
-      "timestamp": "2024-01-01T00:00:00Z",
-      "failureDetails": ""
-    }
-  ]
-}
+```sh
+curl "http://localhost:8080/api/runs?limit=2"
 ```
 
-Clients must compare `timestamp` values as instants (parse them), not as strings: `2024-01-01T00:00:00.500Z` is later than `2024-01-01T00:00:00Z` even though it sorts earlier as text.
+```json
+{"runs":[{"id":"6f1c2d3e-0000-4000-8000-000000000002","caseId":"TC-2","title":"Checkout","status":"Failed","durationMs":1400,"timestamp":"2024-01-01T00:00:01.500Z","failureDetails":"Simulated UI assertion failed. Review the test steps and expected result."},{"id":"6f1c2d3e-0000-4000-8000-000000000001","caseId":"TC-1","title":"Sign in","status":"Passed","durationMs":1400,"timestamp":"2024-01-01T00:00:00Z","failureDetails":""}]}
+```
 
-Security and operational notes:
+Errors:
 
-- The server binds to all network interfaces (wildcard bind), and there is no authentication. `GET /api/runs` lists every run ID, and any listed ID can be fetched through the existing run lookup. No CORS header is sent.
-- Runs are kept in memory with no retention or cleanup, and each `GET /api/runs` copies and sorts all stored runs.
-- Demo limitations still apply: the sign-in screen is not authentication, case and report data live in the browser's local storage, and test execution is simulated.
+- An invalid `limit` returns `400` with `{"error":"limit must be a whole number from 1 to 100."}`.
+- Methods other than `GET` and `POST` on `/api/runs` return `405` with the header `Allow: GET, POST` and the body `{"error":"Use the GET, POST method for this endpoint."}`. A `HEAD` request gets the `405` status and `Allow` header with no body.
+- `POST /api/runs` is unchanged and ignores any query string.
+
+Notes:
+
+- Clients should compare `timestamp` values as instants, not as strings: for example `2024-01-01T00:00:00.500Z` is later than `2024-01-01T00:00:00Z` even though it sorts before it as text.
+- The server binds to all network interfaces, and this endpoint lists every run ID, so any listed ID can be fetched with `GET /api/runs/{id}`. The demo has no authentication.
+- No CORS header is sent.
+- Residual risks: runs are kept in memory and never cleaned up, and every `GET /api/runs` copies and sorts all runs. Retention is out of scope for this story.
 
 ## Test
 
