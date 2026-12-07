@@ -8,11 +8,16 @@ import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
 
 public final class DashboardServer implements AutoCloseable {
     private static final int MAX_REQUEST_BYTES = 4096;
+    private static final int DEFAULT_RUN_LIMIT = 20;
+    private static final int MAX_RUN_LIMIT = 100;
+    private static final int MAX_LIMIT_DIGITS = 9;
+    private static final String LIMIT_ERROR = "limit must be a whole number from 1 to 100.";
     private static final Map<String, String> STATIC_FILES = Map.of(
             "/", "/static/index.html",
             "/index.html", "/static/index.html",
@@ -69,7 +74,7 @@ public final class DashboardServer implements AutoCloseable {
             }
 
             if (path.equals("/api/runs")) {
-                handleStartRun(exchange);
+                handleRuns(exchange);
                 return;
             }
 
@@ -217,8 +222,13 @@ public final class DashboardServer implements AutoCloseable {
     }
 
     private static void sendMethodNotAllowed(HttpExchange exchange, String expected) throws IOException {
-        exchange.getResponseHeaders().set("Allow", expected);
-        sendJson(exchange, 405, jsonError("Use the " + expected + " method for this endpoint."));
+        sendMethodNotAllowed(exchange, expected, "Use the " + expected + " method for this endpoint.");
+    }
+
+    private static void sendMethodNotAllowed(HttpExchange exchange, String allow, String message)
+            throws IOException {
+        exchange.getResponseHeaders().set("Allow", allow);
+        sendJson(exchange, 405, jsonError(message));
     }
 
     private static String jsonRun(ExecutionService.RunResult result) {
@@ -229,6 +239,17 @@ public final class DashboardServer implements AutoCloseable {
                 + ",\"durationMs\":" + result.durationMs()
                 + ",\"timestamp\":" + quote(result.timestamp())
                 + ",\"failureDetails\":" + quote(result.failureDetails()) + "}";
+    }
+
+    private static String jsonRunList(List<ExecutionService.RunResult> results) {
+        StringBuilder body = new StringBuilder("{\"runs\":[");
+        for (int index = 0; index < results.size(); index++) {
+            if (index > 0) {
+                body.append(',');
+            }
+            body.append(jsonRun(results.get(index)));
+        }
+        return body.append("]}").toString();
     }
 
     private static String jsonError(String message) {
