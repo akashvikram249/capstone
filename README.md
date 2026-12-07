@@ -35,6 +35,60 @@ mvn exec:java
 
 Open [http://localhost:8080](http://localhost:8080), enter any display name, and start exploring. Override the port with `mvn exec:java -Dexec.args="8090"` or set `PORT`.
 
+## API
+
+### GET /api/runs (US-107)
+
+Lists the most recent test runs so you can see what has run without knowing each run ID.
+
+- Returns `200` with `{"runs":[...]}`, newest first by run start instant. Runs that started at the same instant are ordered by reverse creation order.
+- With no runs yet, the response is `{"runs":[]}`.
+- Returns at most 20 runs by default. The optional `limit` query parameter accepts a whole number from 1 to 100, for example `GET /api/runs?limit=5`.
+- `limit` must be digits only (leading zeros such as `05` are accepted). It may appear only once. Any other value (`0`, `101`, `abc`, `2.5`, `-1`, empty, repeated) returns `400` with exactly:
+
+  ```json
+  {"error":"limit must be a whole number from 1 to 100."}
+  ```
+
+- Other query parameters (for example `status`) are ignored.
+- Methods other than GET and POST on `/api/runs` return `405` with the header `Allow: GET, POST`. `POST /api/runs` still starts a run exactly as before. `GET /api/runs/{id}` still looks up one run.
+- Each item has the same fields as `GET /api/runs/{id}`.
+
+Example response:
+
+```json
+{
+  "runs": [
+    {
+      "id": "3f0c2a5e-6d1b-4c7e-9a52-0b7f1d2e8c41",
+      "caseId": "TC-2",
+      "title": "Checkout",
+      "status": "Failed",
+      "durationMs": 1400,
+      "timestamp": "2024-01-01T00:00:00.500Z",
+      "failureDetails": "Simulated UI assertion failed. Review the test steps and expected result."
+    },
+    {
+      "id": "a7d94b10-2c3e-4f58-8e61-5d9c0f3b7a26",
+      "caseId": "TC-1",
+      "title": "Sign in",
+      "status": "Passed",
+      "durationMs": 1400,
+      "timestamp": "2024-01-01T00:00:00Z",
+      "failureDetails": ""
+    }
+  ]
+}
+```
+
+Clients must compare `timestamp` values as instants (parse them), not as strings: `2024-01-01T00:00:00.500Z` is later than `2024-01-01T00:00:00Z` even though it sorts earlier as text.
+
+Security and operational notes:
+
+- The server binds to all network interfaces (wildcard bind), and there is no authentication. `GET /api/runs` lists every run ID, and any listed ID can be fetched through the existing run lookup. No CORS header is sent.
+- Runs are kept in memory with no retention or cleanup, and each `GET /api/runs` copies and sorts all stored runs.
+- Demo limitations still apply: the sign-in screen is not authentication, case and report data live in the browser's local storage, and test execution is simulated.
+
 ## Test
 
 ```sh
